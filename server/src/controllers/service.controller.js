@@ -1,4 +1,5 @@
 import Service from "../models/service.model.js";
+import Incident from "../models/incident.model.js";
 import { topologyService } from "../services/topology.service.js";
 import { ApiError } from "../utils/ApiError.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -47,9 +48,17 @@ export const listServices = asyncHandler(async (req, res) => {
     .sort({ name: 1 })
     .lean();
 
+  const openCounts = await Incident.aggregate([
+    { $match: { status: { $ne: "resolved" } } },
+    { $group: { _id: "$service", count: { $sum: 1 } } },
+  ]);
+  const countMap = new Map(
+    openCounts.map((entry) => [String(entry._id), entry.count])
+  );
+
   const data = services.map((service) => ({
     ...service,
-    openIncidentCount: 0, // Wired to Incident aggregation in Phase 2
+    openIncidentCount: countMap.get(String(service._id)) || 0,
   }));
 
   res.status(200).json({
@@ -144,11 +153,16 @@ export const updateService = asyncHandler(async (req, res) => {
     .populate("dependsOn", "_id name environment status")
     .lean();
 
+  const openIncidentCount = await Incident.countDocuments({
+    service: updated._id,
+    status: { $ne: "resolved" },
+  });
+
   res.status(200).json({
     success: true,
     data: {
       ...populated,
-      openIncidentCount: 0,
+      openIncidentCount,
     },
   });
 });
@@ -168,6 +182,15 @@ export const deleteService = asyncHandler(async (req, res) => {
       409,
       "CONFLICT",
       `Cannot delete service while depended on by: ${names}`
+    );
+  }
+
+  const incidentCount = await Incident.countDocuments({ service: id });
+  if (incidentCount > 0) {
+    throw new ApiError(
+      409,
+      "CONFLICT",
+      `Cannot delete service while ${incidentCount} incident(s) reference it`
     );
   }
 

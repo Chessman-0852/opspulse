@@ -8,6 +8,8 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { env } from "./config/env.js";
 import serviceRoutes from "./routes/service.routes.js";
+import incidentRoutes from "./routes/incident.routes.js";
+import demoRoutes from "./routes/demo.routes.js";
 import { notFound } from "./middleware/notFound.middleware.js";
 import { errorHandler } from "./middleware/error.middleware.js";
 
@@ -54,6 +56,8 @@ export const createApp = () => {
   });
 
   app.use("/api/services", serviceRoutes);
+  app.use("/api/incidents", incidentRoutes);
+  app.use("/api/demo", demoRoutes);
 
   const clientDistPath = path.resolve(__dirname, "../../../client/dist");
   if (env.nodeEnv === "production" && fs.existsSync(clientDistPath)) {
