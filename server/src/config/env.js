@@ -17,9 +17,27 @@ if (fs.existsSync(serverEnvPath)) {
   dotenv.config();
 }
 
+export const isDemoSeedEnabled = () => {
+  const flag = (process.env.ENABLE_DEMO_SEED || "").trim().toLowerCase();
+  if (flag === "true") return true;
+  if (flag === "false") return false;
+  return (process.env.NODE_ENV || "development") !== "production";
+};
+
 export const env = {
-  port: Number(process.env.PORT) || 5000,
-  nodeEnv: process.env.NODE_ENV || "development",
-  mongoUri: process.env.MONGO_URI || "",
-  clientUrl: process.env.CLIENT_URL || "http://localhost:5173",
+  get port() {
+    return Number(process.env.PORT) || 5000;
+  },
+  get nodeEnv() {
+    return process.env.NODE_ENV || "development";
+  },
+  get mongoUri() {
+    return process.env.MONGO_URI || "";
+  },
+  get clientUrl() {
+    return process.env.CLIENT_URL || "http://localhost:5173";
+  },
+  get enableDemoSeed() {
+    return isDemoSeedEnabled();
+  },
 };

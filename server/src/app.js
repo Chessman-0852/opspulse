@@ -7,6 +7,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { env } from "./config/env.js";
+import serviceRoutes from "./routes/service.routes.js";
 import { notFound } from "./middleware/notFound.middleware.js";
 import { errorHandler } from "./middleware/error.middleware.js";
 
@@ -46,12 +47,13 @@ export const createApp = () => {
         service: "opspulse-api",
         dbState,
         dbStatus: dbStateMap[dbState] || "unknown",
+        demoSeedEnabled: env.enableDemoSeed,
         timestamp: new Date().toISOString(),
       },
     });
   });
 
-  // Feature routers (services, incidents, demo) will be mounted here.
+  app.use("/api/services", serviceRoutes);
 
   const clientDistPath = path.resolve(__dirname, "../../../client/dist");
   if (env.nodeEnv === "production" && fs.existsSync(clientDistPath)) {
