@@ -1,21 +1,21 @@
 # OpsPulse
 
-**OpsPulse** is a full-stack MERN **Service Incident, Blast-Radius & Runbook Triage Hub** built for small engineering teams to model service dependencies, track `P1`–`P4` incidents, visualize cascading downstream impact, execute reusable runbook checklists, and export Markdown postmortems — all in one zero-friction workspace.
+**OpsPulse** is a full-stack MERN **Service Incident, Blast-Radius & Runbook Triage Hub** built for small engineering teams. Instead of scattering outage context across chat threads and spreadsheets, OpsPulse lets teams model service dependencies, track `P1`–`P4` incidents, visualize cascading downstream impact, execute reusable runbook checklists, and export Markdown postmortems from one workspace.
 
-> **Full Technical Documentation:** See [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md) for architecture details, DFS/BFS algorithm deep-dives, database indexing, complete REST API reference, and testing guide.
+> **Full Technical Documentation:** See [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md) for algorithm deep-dives (DFS/BFS/MTTR), ER & indexing rationale, full API payload examples, and security/operations details.
 
 ## Features
 
 - **Service Dependency Graph (DAG) & Cycle Detection:** Link services via `dependsOn` with target-only 3-color DFS cycle detection rejecting circular dependencies (`400 CIRCULAR_DEPENDENCY` with `cyclePath` displayed in the UI), plus post-write cycle re-check with rollback.
-- **Live Blast-Radius & Topology Maps:** Reverse-BFS graph traversal computes transitively impacted downstream services with shortest hop depth, rendered as an interactive pure React + SVG layered graph.
+- **Live Blast-Radius & Topology Maps:** Reverse-BFS graph traversal computes transitively impacted downstream services with shortest hop depth, rendered as an interactive pure React + SVG layered graph (zero heavy graph library).
 - **Auto-Cloned Runbook Checklists:** Reusable `runbookSteps` on each service are snapshotted immutably onto every new incident; toggling steps tracks progress, copies command hints, and logs timeline audit entries.
-- **One-Click Markdown Postmortem Export:** Generates a copyable/downloadable `.md` report with TTR duration, blast radius, chronological timeline, checklist summary, root cause, and follow-up actions.
-- **Operational Analytics & Gated Demo Seeder:** MongoDB aggregation calculates open counts, active P1s, and Mean Time To Resolve (MTTR), plus an idempotent `POST /api/demo/seed` loader (enabled in dev, disabled by default in production returning `403 DEMO_DISABLED`).
-- **Resilient UX & Search Safety:** Dark/light theme toggle, debounced escaped regex search, `limit` cap (`1..100`), `AbortController` cancellation on rapid filters, loading skeletons, retryable error banners, preserve-input-on-error modals, and `ConfirmDialog` for destructive actions.
+- **One-Click Markdown Postmortem Export:** Generates a copyable/downloadable `.md` report with TTR duration, blast radius, chronological timeline, checklist completion summary, root cause, and follow-up actions.
+- **Operational Analytics & Gated Demo Seeder:** MongoDB aggregation computes open counts, active P1s, severity/status breakdowns, and Mean Time To Resolve (MTTR), plus an idempotent `POST /api/demo/seed` loader (enabled in dev, disabled by default in production returning `403 DEMO_DISABLED`).
+- **Resilient UX & Search Safety:** Persisted dark/light theme toggle, debounced escaped regex search, Zod pagination cap (`1..100`), `AbortController` cancellation on rapid filters, loading skeletons, retryable error banners, preserve-input-on-error modals, and `ConfirmDialog` before destructive actions.
 
 ## Tech Stack
 
-- **Database:** MongoDB (Mongoose ODM) + `mongodb-memory-server` for zero-config automated tests and explain checks
+- **Database:** MongoDB Atlas (Mongoose ODM) + `mongodb-memory-server` for zero-config automated tests and index explain checks
 - **Backend:** Node.js, Express.js (ESM), Zod validation, `helmet`, `cors`, `morgan`
 - **Frontend:** React 18, Vite 6, React Router v6, Tailwind CSS v3, `lucide-react`
 - **Testing & Tooling:** Vitest, Supertest, `concurrently`, `cross-env`
@@ -64,6 +64,24 @@ opspulse/
 └── package.json             # Cross-platform root scripts
 ```
 
+### Core API Endpoints
+
+All responses follow a uniform JSON envelope: `{ "success": true, "data": ..., "meta": ... }` or `{ "success": false, "error": { "code", "message", "details" } }`.
+
+| Method | Endpoint | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Liveness, MongoDB state, and `demoSeedEnabled` |
+| `GET` / `POST` | `/api/services` | List services (with `openIncidentCount`) / create with DFS cycle check |
+| `PATCH` / `DELETE` | `/api/services/:id` | Update (with post-write cycle re-check/rollback) / delete (`409` if referenced) |
+| `GET` | `/api/services/:id/blast-radius` | Reverse-BFS downstream impact nodes (shortest hop) and edges |
+| `GET` / `POST` | `/api/incidents` | Filter (`status`, `severity`, `serviceId`, escaped `q`), paginate (`limit` `1..100`) / create with runbook snapshot |
+| `GET` | `/api/incidents/stats` | Aggregation: open counts, active P1s, severity/status breakdowns, and `mttrMinutes` |
+| `GET` / `PATCH` / `DELETE` | `/api/incidents/:id` | Detail (with live `blastRadius`) / update (`resolvedAt` lifecycle) / delete |
+| `POST` | `/api/incidents/:id/updates` | Append timeline note with optional atomic status transition |
+| `PATCH` | `/api/incidents/:id/checklist/:stepId` | Toggle runbook step and record timeline audit entry |
+| `GET` | `/api/incidents/:id/postmortem` | Generate `{ filename, markdown, generatedAt }` |
+| `POST` | `/api/demo/seed` | Idempotent 5-service DAG & 4-incident loader (`403 DEMO_DISABLED` when disabled) |
+
 ## Setup and Installation
 
 1. Clone the repository:
@@ -75,12 +93,19 @@ opspulse/
    ```bash
    npm run install:all
    ```
-3. Copy `.env.example` to `.env` and set `MONGO_URI`:
+3. Copy `.env.example` to `.env` and fill in your values:
    ```bash
    cp .env.example .env
    ```
-   *(Windows PowerShell: `Copy-Item .env.example .env`)*  
-   Variables: `PORT` (`5000`), `NODE_ENV` (`development`), `MONGO_URI`, `CLIENT_URL` (`http://localhost:5173`), `ENABLE_DEMO_SEED` (`true` in dev; defaults to `false` in production).
+   *(Windows PowerShell: `Copy-Item .env.example .env`)*
+
+   | Variable | Example | Purpose |
+   | :--- | :--- | :--- |
+   | `PORT` | `5000` | Express API port |
+   | `NODE_ENV` | `development` | Runtime mode (`development` / `production`) |
+   | `MONGO_URI` | `mongodb+srv://<user>:<pass>@<cluster>.mongodb.net/opspulse?retryWrites=true&w=majority` | MongoDB connection string |
+   | `CLIENT_URL` | `http://localhost:5173` | Allowed CORS origin |
+   | `ENABLE_DEMO_SEED` | `true` | Enables/disables `POST /api/demo/seed` (defaults `false` in production) |
 
 ## Running the App
 
@@ -99,12 +124,12 @@ opspulse/
 
 ## Screenshots / Demo
 
-- **Demo Video:** _Add your fresh 2–3 minute Google Drive demo link here._
-- **Screenshots:** _Save screenshots to `docs/screenshots/` (`dashboard.png`, `services-topology.png`, `incident-detail.png`, `postmortem-modal.png`) and embed them here._
+- **Demo Video:** _TODO — Add your new 2–3 minute OpsPulse demo video link here._
+- **Screenshots:** _TODO — Save `dashboard.png`, `services-topology.png`, `incident-detail.png`, and `postmortem-modal.png` to `docs/screenshots/` and embed them here._
 
 ## Testing
 
-Run the automated backend integration test suite (uses `mongodb-memory-server` — no external MongoDB URI required):
+Run the automated backend integration test suite (uses `mongodb-memory-server` — no Atlas URI required):
 
 ```bash
 npm test
@@ -123,14 +148,14 @@ Test coverage (**23 / 23 passing**):
 
 ## Known Limitations
 
-- No multi-user authentication, teams, or RBAC roles (intentionally scoped out for the 72-hour MVP to prioritize DAG algorithms, runbook snapshots, tests, and frictionless demo; timeline author and assignee are free text).
-- Pre-write cycle check is not transactionally isolated under concurrent writes (post-write re-check with rollback narrows the race window).
-- MTTR is measured from document `createdAt`, not a separate `detectedAt` field.
-- No real-time WebSocket/SSE live push, alert webhooks, rate limiting, or file attachment storage.
+- **No multi-user authentication or RBAC:** Intentionally scoped out for the 72-hour MVP so reviewers can explore the workspace immediately with zero signup friction, letting focus go into graph algorithms (DFS/BFS), immutable runbook snapshots, automated tests, and UX resilience. Timeline author and assignee are free text.
+- **Concurrent graph edits:** Pre-write DFS cycle checks are not transactionally isolated under simultaneous writes; a post-write re-check with rollback narrows the race window but does not eliminate it completely.
+- **MTTR start time:** Measured from document `createdAt` to `resolvedAt`, not a separate `detectedAt` field.
+- **Deferred features:** Real-time WebSocket/SSE push updates, external alerting webhooks (Slack/email/PagerDuty), rate limiting, and object-storage file attachments.
 
 ## AI Development Experience (Code0)
 
-*Fill in 3–5 real activities you performed directly in VS Code using the [Code0 VS Code Extension](https://marketplace.visualstudio.com/items?itemName=frigga.code0).*
+*Fill in 3–5 genuine activities you performed directly in VS Code using the [Code0 VS Code Extension](https://marketplace.visualstudio.com/items?itemName=frigga.code0).*
 
 ### Task 1: <Title>
 - **What I asked Code0:** ...

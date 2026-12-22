@@ -90,7 +90,7 @@ Most intern submissions implement generic CRUD apps (todos, notes, e-commerce ca
 | `runbookSteps` | `[{ title: String (required, max 120), commandHint: String (max 240) }]` | Template cloned into new incidents |
 | `createdAt`, `updatedAt` | `Date` | Mongoose `timestamps: true` |
 
-**Indexes:** Unique compound `{ name: 1, environment: 1 }`.
+**Indexes:** Unique compound `{ name: 1, environment: 1 }`, multikey `{ dependsOn: 1 }`.
 
 ### 5.2 `Incident` (`server/src/models/incident.model.js`)
 | Field | Type & Constraints | Notes |
@@ -109,7 +109,7 @@ Most intern submissions implement generic CRUD apps (todos, notes, e-commerce ca
 | `resolvedAt` | `Date`, default `null` | Auto-stamped on resolve; cleared on reopen |
 | `createdAt`, `updatedAt` | `Date` | Mongoose `timestamps: true` |
 
-**Indexes:** `{ status: 1, severity: 1, createdAt: -1 }`, text index `{ title: "text", description: "text" }`.
+**Indexes:** `{ status: 1, severity: 1, createdAt: -1 }`, `{ service: 1, status: 1 }`, text index `{ title: "text", description: "text" }`.
 
 ---
 
@@ -132,7 +132,7 @@ Most intern submissions implement generic CRUD apps (todos, notes, e-commerce ca
 | `PATCH` | `/api/incidents/:id/checklist/:stepId` | Toggle runbook step `done` + append audit timeline entry | `200`, `400`, `404` |
 | `GET` | `/api/incidents/:id/postmortem` | Generate downloadable Markdown postmortem + metadata | `200`, `400`, `404` |
 | `DELETE` | `/api/incidents/:id` | Delete incident | `200`, `400`, `404` |
-| `POST` | `/api/demo/seed` | Idempotently seed 5-service DAG, runbooks & 4 incidents | `200` / `201` |
+| `POST` | `/api/demo/seed` | Idempotently seed 5-service DAG, runbooks & 4 incidents (gated by `ENABLE_DEMO_SEED`) | `200` / `201` / `403` |
 
 *(Route ordering rule: register `GET /api/incidents/stats` **before** `GET /api/incidents/:id` so Express never treats `"stats"` as an ObjectId.)*
 
@@ -186,5 +186,5 @@ Install `frigga.code0` in VS Code and **genuinely run and verify** these 5 tasks
 - **Problem Solving (15%):** Uniquely addresses cascading failure visibility (blast radius), responder repeatability (runbooks), and post-incident learning (automated postmortem).
 - **AI Tool Usage — Code0 (15%):** 5 clearly scoped, algorithmically meaningful Code0 tasks with independent verification recorded honestly.
 - **Functionality & Testing (10%):** Working automated `Vitest` + `Supertest` + `mongodb-memory-server` suite plus idempotent demo seeder and documented limitations.
-- **GitHub & Docs (10%):** Clean new commit history on `https://github.com/Chessman-0852/mern-crash-course`, complete 9-section README + detailed [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md), `.env.example`, fresh demo video & screenshots.
+- **GitHub & Docs (10%):** Clean new commit history on `https://github.com/Chessman-0852/opspulse`, complete 9-section README + detailed [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md), `.env.example`, fresh demo video & screenshots.
 - **Independent Understanding (5%):** Compact 2-model architecture where every algorithm (DFS, reverse-BFS, runbook snapshot, MTTR aggregation) can be explained clearly in an interview without notes.
