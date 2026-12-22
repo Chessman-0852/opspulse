@@ -5,7 +5,7 @@
 **Target Stack:** MongoDB, Express.js, React.js, Node.js (MERN)  
 **Assessment:** Frigga Cloud Labs — Software Developer Intern (MERN Assessment)  
 **Deadline:** December 23, 2026, 9:20 PM IST  
-**Submission Repository:** `https://github.com/Chessman-0852/mern-crash-course`
+**Submission Repository:** `https://github.com/Chessman-0852/opspulse`
 
 ---
 

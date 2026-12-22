@@ -4,7 +4,7 @@
 
 **Target Build Day:** December 21, 2026 (12:15 PM – 9:15 PM IST)  
 **Assessment Deadline:** December 23, 2026, 9:20 PM IST *(leaves Dec 22–23 as buffer for demo video, repo push, and interview prep)*  
-**Submission Repository:** `https://github.com/Chessman-0852/mern-crash-course`
+**Submission Repository:** `https://github.com/Chessman-0852/opspulse`
 
 ---
 
@@ -397,7 +397,7 @@ The assessment scores **AI tool usage at 15%** and requires **3–5 genuine Code
 
 ## Definition of Done
 
-- [ ] Public repo `https://github.com/Chessman-0852/mern-crash-course` points cleanly to OpsPulse (no tutorial commits from `Burak Orkmez` on `main`)
+- [ ] Public repo `https://github.com/Chessman-0852/opspulse` contains clean OpsPulse history
 - [ ] `.env.example` committed with `ENABLE_DEMO_SEED`; `.env` and `node_modules` NOT tracked; zero secrets in code or git history
 - [ ] `npm test` passes twice in a row with zero Atlas dependency
 - [ ] `node server/scripts/explain.js` shows `IXSCAN` for both queries

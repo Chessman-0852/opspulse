@@ -1,289 +1,199 @@
-# OpsPulse — Complete Technical Documentation
+# OpsPulse: Technical Documentation
 
-**Project:** OpsPulse — Service Incident, Blast-Radius & Runbook Triage Hub  
-**Stack:** MongoDB · Express.js · React 18 · Node.js (MERN)  
-**Author:** Samiksha Chaudhari  
-**Related Docs:** [README.md](../README.md) · [requirements.md](../requirements.md) · [design.md](../design.md)
+**Service Incident, Blast-Radius and Runbook Triage Hub**
 
----
+Stack: MongoDB, Express.js, React 18 (Vite), Node.js (MERN) · Author: Samiksha Chaudhari · Repo: `https://github.com/Chessman-0852/opspulse`
 
-## Table of Contents
+> **Document status:** Synchronized with the implemented codebase. All backend hardening items, index checks, search escaping, pagination caps, and demo seeder gating are live and covered by automated tests.
 
-1. [Executive Summary & Problem Statement](#1-executive-summary--problem-statement)
-2. [System Architecture & Request Lifecycle](#2-system-architecture--request-lifecycle)
-3. [Core Algorithms & Engineering Deep-Dive](#3-core-algorithms--engineering-deep-dive)
-4. [Database Schema & Indexing Reference](#4-database-schema--indexing-reference)
-5. [Complete REST API Reference](#5-complete-rest-api-reference)
-6. [Validation & Central Error-Handling Architecture](#6-validation--central-error-handling-architecture)
-7. [Frontend Architecture & UX Reliability Patterns](#7-frontend-architecture--ux-reliability-patterns)
-8. [Testing & Quality Assurance Guide](#8-testing--quality-assurance-guide)
-9. [Local Setup, Environment & Production Build Guide](#9-local-setup-environment--production-build-guide)
-10. [Scope Decisions, Known Limitations & Future Roadmap](#10-scope-decisions-known-limitations--future-roadmap)
-11. [Interview Readiness Q&A](#11-interview-readiness-qa)
+## 1. Summary and Problem Statement
 
----
+When a microservice degrades in a small engineering team, incident context scatters across chat threads, notes, and spreadsheets. Responders lose minutes answering three questions:
 
-## 1. Executive Summary & Problem Statement
+1. **Blast radius:** which downstream services break because of this failure?
+2. **Guided triage:** which runbook commands should be run right now?
+3. **Post-incident learning:** how long did resolution take, what was the root cause, and what follow-ups remain?
 
-When a microservice degrades or goes offline in a small engineering team, incident context quickly scatters across chat threads, sticky notes, and spreadsheets. Responders lose crucial minutes trying to answer three operational questions:
+OpsPulse answers all three in one workspace built on two Mongoose collections, `Service` and `Incident`.
 
-1. **Blast Radius:** *Which downstream services break transitively because of this failure?*
-2. **Guided Triage:** *What exact runbook commands should be executed right now?*
-3. **Post-Incident Learning:** *How long did resolution take (MTTR), what was the root cause, and what follow-up tasks remain?*
+| Capability | Value | Implementation |
+| --- | --- | --- |
+| Dependency graph and blast-radius map | Prevents circular links and shows downstream impact by hop distance | Target-only 3-color DFS cycle detection, reverse BFS, layered SVG map |
+| Immutable runbook checklists | Past incidents keep the steps responders actually saw | Runbook steps copied into the incident on creation |
+| One-click Markdown postmortem | No manual report formatting | `GET /api/incidents/:id/postmortem` |
+| MTTR analytics | Reliability metric on the dashboard | MongoDB aggregation pipeline |
+| Gated demo seeder | Reviewers can explore instantly in non-production environments | Idempotent `POST /api/demo/seed` controlled by `ENABLE_DEMO_SEED` |
 
-**OpsPulse** brings all three workflows into a single, zero-friction MERN workspace modeled with just **two core Mongoose collections** (`Service` and `Incident`):
+## 2. Users and Workflows
 
-| Differentiator | Practical Value | Core Implementation |
-| :--- | :--- | :--- |
-| **Dependency DAG + Blast-Radius Map** | Prevents circular service links and visualizes downstream outage impact by hop depth | 3-color DFS cycle detection + reverse-BFS (`topology.service.js`) + layered SVG (`BlastRadiusMap.jsx`) |
-| **Immutable Runbook Checklists** | Standardizes incident response without historical drift when templates evolve | Snapshots `service.runbookSteps` into `incident.checklist[]` on incident creation |
-| **One-Click Markdown Postmortem** | Eliminates manual post-incident report formatting | `GET /api/incidents/:id/postmortem` compiles TTR, blast radius, timeline, checklist, root cause & follow-ups |
-| **MTTR Analytics & Demo Seeder** | Surfaces reliability metrics and enables instant reviewer exploration | MongoDB aggregation pipeline (`GET /api/incidents/stats`) + idempotent `POST /api/demo/seed` |
+Intended users are small engineering and DevOps teams without a dedicated incident platform.
 
----
+1. **Map services.** Create services per environment (`prod`, `staging`, `dev`) and declare upstream `dependsOn` links. The API rejects any link that creates a cycle and displays the cycle path.
+2. **Raise an incident.** Choose the failing service and a severity (`P1` to `P4`). The service runbook is copied immutably into the incident checklist.
+3. **Triage.** View the SVG blast-radius map, tick checklist steps (with copyable command hints), and post timeline updates, optionally changing status (`open`, `investigating`, `mitigated`, `resolved`).
+4. **Resolve and learn.** Record root cause and follow-up actions, resolve the incident (`resolvedAt` is stamped automatically; reopening clears it), and export the Markdown postmortem.
+5. **Monitor.** The dashboard shows open counts, active P1s, severity/status breakdowns, and MTTR.
 
-## 2. System Architecture & Request Lifecycle
+## 3. Architecture
 
-### 2.1 High-Level Architecture
+### 3.1 Layers
 
-```mermaid
-flowchart LR
-    Browser["React 18 + Vite Client (Port 5173)"] -->|"Fetch JSON /api/*"| Proxy["Vite Dev Proxy / Express Static"]
-    Proxy --> Express["Express App (helmet, cors, json)"]
-    Express --> ZodMW["Zod validate() Middleware"]
-    ZodMW --> Controllers["Controllers (services, incidents, demo)"]
-    Controllers --> Topo["topology.service.js (DFS & Reverse-BFS)"]
-    Controllers --> Models["Mongoose Models (Service, Incident)"]
-    Models --> Mongo["MongoDB Atlas / Memory Server"]
-    Controllers -->|"next(err)"| ErrMW["Central errorHandler (JSON Envelope)"]
-    ErrMW --> Browser
-```
+| Layer | Responsibility |
+| --- | --- |
+| React client (Vite, port 5173) | Pages, accessible modals, SVG blast-radius & topology maps, theme/toast state, error display |
+| `apiRequest()` wrapper | JSON parsing, `AbortError` pass-through, normalized errors `{ message, code, status, details }` |
+| Vite proxy (dev) or Express static (production) | Routes `/api/*` to the server |
+| Express app | `helmet`, `cors`, `morgan` (off in tests), `express.json` with a 100kb limit |
+| Zod `validate()` middleware | Validates `params`, `query`, and `body`; strips unknown fields |
+| Controllers (`asyncHandler`) | Domain logic and uniform JSON responses |
+| `topology.service.js` | Target-only DFS cycle detection and reverse-BFS blast-radius computation |
+| Mongoose models | Schema constraints and indexes |
+| MongoDB | Atlas in dev/prod, `mongodb-memory-server` in tests and `explain.js` |
+| `errorHandler` | Converts every error to one predictable JSON envelope |
 
-### 2.2 End-to-End Request Lifecycle (Example: Updating Service Dependencies)
+### 3.2 Request Lifecycle: Updating a Service’s Dependencies
 
-1. **UI Interaction:** User edits upstream `dependsOn` links in `ServiceModal.jsx` and submits. Client validates required fields (`name`, `environment`, optional `http/https` `repoUrl`).
-2. **API Client:** `services.api.js` calls `apiRequest("/api/services/:id", { method: "PATCH", body })` in [client.js](../client/src/api/client.js).
-3. **Proxy / Express Pipeline:** Vite proxies `/api` to `http://localhost:5000`. Express runs `helmet()`, `cors()`, `morgan()` (disabled in tests), and `express.json({ limit: "100kb" })`.
-4. **Boundary Validation:** `validate({ params, body })` parses `req.params` and `req.body` via Zod. Unknown keys are stripped (preventing mass assignment), and invalid fields trigger a `ZodError` forwarded to `errorHandler` (`400 VALIDATION_ERROR`).
-5. **Domain Logic:** `service.controller.js` loads existing services, verifies every referenced `dependsOn` ID exists (`404` otherwise), and invokes `detectCycle(...)` in `topology.service.js`. If a cycle is detected, it throws `new ApiError(400, "CIRCULAR_DEPENDENCY", ...)`.
-6. **Persistence:** Mongoose executes `findByIdAndUpdate(id, parsedBody, { new: true, runValidators: true })` against MongoDB.
-7. **Uniform Response:** Controller responds with `200 { success: true, data: updatedService }`.
-8. **UI State Update:** Only after `apiRequest()` resolves successfully does React update state, close the modal, and show a success toast. On any error, the modal stays open with all user input preserved and inline error details displayed.
+1. The user edits `dependsOn` in `ServiceModal.jsx`. The client checks required fields (`name`, `environment`, optional http/https `repoUrl`).
+2. `apiRequest("/api/services/:id", { method: "PATCH", body })` sends the request.
+3. Express runs `helmet`, `cors`, logging, and the JSON parser.
+4. `validate({ params, body })` parses input with Zod. Unknown keys are stripped (no mass assignment). Failures return `400 VALIDATION_ERROR`.
+5. The controller loads existing services, runs target-only `detectCycle` (so self-loops always return `400 CIRCULAR_DEPENDENCY` with `cyclePath`), and confirms every referenced dependency exists (`404` otherwise).
+6. Mongoose runs `findByIdAndUpdate(id, body, { new: true, runValidators: true })`.
+7. The controller reloads the stored graph, re-runs `detectCycle` for that service, and restores `previousDependsOn` before throwing `400 CIRCULAR_DEPENDENCY` if a concurrent edit introduced a cycle.
+8. The server responds `200 { success: true, data }`.
+9. Only after success does React update state, close the modal, and show a toast. On error the modal stays open, preserves all input, and renders inline field details and cycle path alerts.
 
----
+## 4. Data Model
 
-## 3. Core Algorithms & Engineering Deep-Dive
+### 4.1 Service (`server/src/models/service.model.js`)
 
-### 3.1 3-Color DFS Cycle Detection (`detectCycle`)
+| Field | Type | Notes |
+| --- | --- | --- |
+| `name` | string | Required, trimmed, 2–80 chars |
+| `environment` | string | `prod`, `staging`, or `dev` |
+| `status` | string | `operational`, `degraded`, or `outage` |
+| `repoUrl` | string | Optional, valid `http` or `https` URL |
+| `dependsOn` | ObjectId[] | References to upstream services |
+| `runbookSteps` | embedded[] | `title` (1–120), `commandHint` (0–240) |
+| `createdAt`, `updatedAt` | date | Automatic timestamps |
 
-- **Purpose:** Guarantees the service dependency graph (`service → upstream dependsOn`) remains a **Directed Acyclic Graph (DAG)**.
-- **Complexity:** `O(V + E)` time, `O(V + E)` space (`V` = services, `E` = dependency edges).
-- **Color States:**
-  - `0` (*Unvisited / White*): Node not yet explored.
-  - `1` (*Visiting / Gray*): Node currently on the active recursion stack.
-  - `2` (*Visited / Black*): Node and all reachable ancestors verified acyclic.
-- **How It Works:**
-  1. Clone the current adjacency map `serviceId → Set(dependsOnIds)` and apply the proposed `nextDependsOnIds` for `targetServiceId`.
-  2. Reject immediate self-dependency (`targetServiceId ∈ nextDependsOnIds`) with `{ hasCycle: true, cyclePath: [target, target] }`.
-  3. Run DFS from every unvisited node (or from `targetServiceId`). If DFS encounters a neighbor in state `1` (*Visiting*), a back-edge exists — reconstruct and return `cyclePath`.
-  4. Mark nodes state `2` (*Visited*) after exploring all neighbors.
-- **Worked Example:**
-  - Existing: `Checkout Web → Orders API → Auth Service`
-  - Proposed update: `Auth Service → Checkout Web`
-  - Traversal stack: `Auth (1) → Checkout (1) → Orders (1) → Auth (1 — back-edge!)`
-  - Result: Rejected with HTTP `400`, code `CIRCULAR_DEPENDENCY`.
+### 4.2 Incident (`server/src/models/incident.model.js`)
 
-### 3.2 Reverse-BFS Blast-Radius Propagation (`computeBlastRadius`)
+| Field | Type | Notes |
+| --- | --- | --- |
+| `service` | ObjectId | Primary affected service |
+| `title`, `description` | string | Title 5–120, Description 1–2000 |
+| `severity` | string | `P1`, `P2`, `P3`, or `P4` |
+| `status` | string | `open`, `investigating`, `mitigated`, or `resolved` |
+| `assignee` | string | Free text (no auth) |
+| `tags` | string[] | Up to 5 tags |
+| `rootCause`, `followUpActions` | string, string[] | Postmortem fields (up to 10 follow-ups) |
+| `resolvedAt` | date | Stamped on resolve, cleared on reopen |
+| `checklist` | embedded[] | `title`, `commandHint`, `done`, `completedAt` |
+| `timeline` | embedded[] | `message`, `statusChangedTo`, `authorName`, `createdAt` |
 
-- **Purpose:** Given a failing service `S`, discover every service transitively impacted downstream and its **minimum hop distance**.
-- **Complexity:** `O(V + E)` time, `O(V + E)` space.
-- **How It Works:**
-  1. Reverse every edge: if `B.dependsOn` includes `A`, add directed impact edge `A → B` to `reverseAdj`.
-  2. Initialize queue `[{ id: rootServiceId, hop: 0 }]` and `visited` map `{ rootServiceId: 0 }`.
-  3. Dequeue node `u` at `hop`. For each downstream dependent `v ∈ reverseAdj[u]`:
-     - Record unique subgraph edge `{ from: u, to: v }`.
-     - If `v` is unvisited, set `visited[v] = hop + 1` and enqueue `(v, hop + 1)`.
-  4. Return `{ rootId, nodes, edges, impactedCount }` sorted by `hop`, then `name`.
-- **Worked Example (Diamond DAG):**
-  - Dependencies: `B → A`, `C → A`, `D → B`, `D → C`
-  - Outage at `A` (reverse edges: `A → B`, `A → C`, `B → D`, `C → D`):
-    - Hop `0`: `A` (primary fault)
-    - Hop `1`: `B`, `C` (directly impacted)
-    - Hop `2`: `D` (transitively impacted — visited once via shortest path, zero duplicates!)
-  - `impactedCount = 3`.
+### 4.3 Reference versus Embed
 
-### 3.3 Immutable Runbook Snapshotting
+`Service.dependsOn` and `Incident.service` are references because services are shared and are queried, edited, and traversed independently. `runbookSteps`, `checklist`, and `timeline` are embedded because each belongs to exactly one parent and is always read with it, allowing the incident detail screen to load in one query.
 
-When a service template changes (e.g., an engineer edits or removes a step in `service.runbookSteps`), past incidents **must** retain the exact checklist responders saw during that outage.
+### 4.4 Indexes
 
-- On `POST /api/incidents`, the backend copies `{ title, commandHint }` into brand-new embedded subdocuments inside `incident.checklist[]` with `done: false, completedAt: null`.
-- Editing `service.runbookSteps` later has **zero side effects** on existing `Incident` documents.
-- Toggling a checklist step (`PATCH /api/incidents/:id/checklist/:stepId`) flips `done`, stamps or clears `completedAt`, and appends an audit entry to `incident.timeline[]`.
+| Collection | Index | Purpose |
+| --- | --- | --- |
+| `services` | `{ name: 1, environment: 1 }` unique | Prevents duplicate service names in one environment |
+| `services` | `{ dependsOn: 1 }` (multikey) | Reverse lookup for delete-blocking checks (`IXSCAN` verified) |
+| `incidents` | `{ status: 1, severity: 1, createdAt: -1 }` | Dashboard filters and newest-first sort |
+| `incidents` | `{ service: 1, status: 1 }` | Filter by service and delete-blocking check (`IXSCAN` verified) |
+| `incidents` | text index on `title`, `description` | Defined for future `$text` search (current search uses escaped regex; see 6.3) |
 
-### 3.4 MTTR MongoDB Aggregation Pipeline (`GET /api/incidents/stats`)
+Run `node server/scripts/explain.js` to verify `IXSCAN` plans on both `{ service, status }` and `{ dependsOn }`.
 
-Mean Time To Resolve (MTTR) is computed directly in MongoDB rather than loading all documents into Node.js memory:
+## 5. Core Algorithms
+
+### 5.1 Cycle Detection: Target-Only 3-Color DFS (`detectCycle`)
+
+**Goal:** keep the dependency graph (`service` → upstream `dependsOn`) a directed acyclic graph. **Complexity:** `O(V + E)`.
+
+Colors: `0` unvisited, `1` visiting (active recursion stack), `2` finished.
+
+1. Copy the adjacency map and apply the proposed `dependsOn` for the target service.
+2. Self-loop shortcut: if the target appears in its own list, return `{ hasCycle: true, cyclePath: [target, target] }`.
+3. Run DFS starting from the target only. Because the stored graph was acyclic prior to the edit, any newly introduced cycle must pass through the target.
+4. Meeting a node in state `1` indicates a back-edge; slice the stack to return `cyclePath`. Mark a node `2` once all neighbors finish.
+
+**Worked example:** Existing: `Checkout Web → Orders API → Auth Service`. Proposed: `Auth Service → Checkout Web`. Traversal: `Auth (1) → Checkout (1) → Orders (1) → Auth (1 — back-edge)`. Result: `400 CIRCULAR_DEPENDENCY` with `path: ["Auth", "Checkout", "Orders", "Auth"]`.
+
+**Concurrency caveat:** Pre-write check reads then writes; two simultaneous edits can each pass and together form a cycle. A post-write re-check with rollback narrows this window but does not eliminate it (a MongoDB transaction or serialized write lock would be required for strict isolation).
+
+### 5.2 Blast Radius: Reverse BFS (`computeBlastRadius`)
+
+**Goal:** for a failing service, find every transitively affected downstream service and its minimum hop distance. **Complexity:** `O(V + E)`.
+
+1. Reverse every edge: if `B` depends on `A`, add impact edge `A → B`.
+2. Start a BFS queue at the failing service with `hop: 0`.
+3. For each dequeued node, record each unique outgoing edge and enqueue unvisited neighbors at `hop + 1`.
+4. Return `{ rootId, impactedCount, nodes, edges }` sorted by `hop` then `name`. `impactedCount` excludes the root.
+
+**Worked example (diamond):** `B` and `C` depend on `A`; `D` depends on `B` and `C`. Outage at `A` gives hop `0`: `A`; hop `1`: `B`, `C`; hop `2`: `D`. `D` is visited once at its shortest distance with 4 unique edges (`impactedCount = 3`).
+
+### 5.3 Immutable Runbook Snapshots
+
+On `POST /api/incidents`, each `{ title, commandHint }` in `service.runbookSteps` is copied into new embedded `checklist` items with `done: false` and `completedAt: null`. Editing the service runbook later never mutates existing incidents. Toggling a step flips `done`, stamps or clears `completedAt`, and appends an audit entry to `timeline`.
+
+### 5.4 MTTR Aggregation (`GET /api/incidents/stats`)
+
+MTTR is computed inside MongoDB instead of loading documents into Node:
 
 ```js
 const mttrAgg = await Incident.aggregate([
   { $match: { status: "resolved", resolvedAt: { $ne: null } } },
-  {
-    $project: {
-      durationMs: { $subtract: ["$resolvedAt", "$createdAt"] },
-    },
-  },
-  {
-    $group: {
-      _id: null,
-      avgDurationMs: { $avg: "$durationMs" },
-    },
-  },
+  { $project: { durationMs: { $subtract: ["$resolvedAt", "$createdAt"] } } },
+  { $group: { _id: null, avgDurationMs: { $avg: "$durationMs" } } },
 ]);
-
-const mttrMinutes =
-  mttrAgg.length > 0 && mttrAgg[0].avgDurationMs !== null
-    ? Math.round(mttrAgg[0].avgDurationMs / 60000)
-    : null;
 ```
 
-- When zero resolved incidents exist, `mttrMinutes` cleanly returns `null` (rendered as `"—"` in the UI), never `NaN` or `0m`.
+With zero resolved incidents, the API returns `mttrMinutes: null` (rendered as `"—"` in the UI, never `NaN` or `0`). Duration is measured from `createdAt` to `resolvedAt`.
 
----
+## 6. REST API
 
-## 4. Database Schema & Indexing Reference
+### 6.1 Envelopes
 
-```mermaid
-erDiagram
-    SERVICE ||--o{ SERVICE : "dependsOn"
-    SERVICE ||--o{ INCIDENT : "primary service"
-    SERVICE ||--o{ RUNBOOK_STEP : "embeds"
-    INCIDENT ||--o{ CHECKLIST_ITEM : "snapshots"
-    INCIDENT ||--o{ TIMELINE_ENTRY : "embeds"
+Success: `{ "success": true, "data": {...}, "meta": { "page": 1, "limit": 10, "total": 14, "totalPages": 2 } }` (`meta` on paginated lists only).
 
-    SERVICE {
-        ObjectId _id PK
-        string name
-        string environment
-        string status
-        string repoUrl
-        ObjectId[] dependsOn FK
-        date createdAt
-        date updatedAt
-    }
-    RUNBOOK_STEP {
-        ObjectId _id
-        string title
-        string commandHint
-    }
-    INCIDENT {
-        ObjectId _id PK
-        ObjectId service FK
-        string title
-        string description
-        string severity
-        string status
-        string assignee
-        string[] tags
-        string rootCause
-        string[] followUpActions
-        date resolvedAt
-        date createdAt
-        date updatedAt
-    }
-    CHECKLIST_ITEM {
-        ObjectId _id
-        string title
-        string commandHint
-        boolean done
-        date completedAt
-    }
-    TIMELINE_ENTRY {
-        ObjectId _id
-        string message
-        string statusChangedTo
-        string authorName
-        date createdAt
-    }
-```
+Error: `{ "success": false, "error": { "code": "CIRCULAR_DEPENDENCY", "message": "...", "details": [] } }`
 
-### Why Embedded Subdocuments vs. `ObjectId` References?
-- **Referenced (`ObjectId`):** `Service.dependsOn → Service` and `Incident.service → Service` are referenced because services are shared entities queried, edited, and graph-traversed independently.
-- **Embedded:** `runbookSteps`, `checklist`, and `timeline` are embedded because they belong strictly to a single parent document and are always read/rendered together — returning the complete Incident Detail workspace in **one query**.
-
-### Index Summary
-| Collection | Index | Purpose |
-| :--- | :--- | :--- |
-| `services` | `{ name: 1, environment: 1 }` (**unique**) | Prevents duplicate service names in the same environment (`prod`/`staging`/`dev`) |
-| `incidents` | `{ status: 1, severity: 1, createdAt: -1 }` | Accelerates dashboard filters and default newest-first sorting |
-| `incidents` | `{ title: "text", description: "text" }` | Enables keyword search across incident summaries |
-
----
-
-## 5. Complete REST API Reference
-
-### 5.1 Uniform Response Envelopes
-
-**Success:**
-```json
-{
-  "success": true,
-  "data": { "...": "..." },
-  "meta": { "page": 1, "limit": 10, "total": 14, "totalPages": 2 }
-}
-```
-*(Note: `meta` is returned on paginated list endpoints.)*
-
-**Error:**
-```json
-{
-  "success": false,
-  "error": {
-    "code": "CIRCULAR_DEPENDENCY",
-    "message": "Adding this dependency would create a cycle in the service graph",
-    "details": []
-  }
-}
-```
-
-### 5.2 Endpoints
+### 6.2 Endpoints
 
 | Method | Endpoint | Status Codes | Description |
-| :--- | :--- | :--- | :--- |
-| `GET` | `/api/health` | `200` | Server liveness and Mongoose `readyState` (`connected`/`disconnected`) |
-| `GET` | `/api/services` | `200` | List all services with populated `dependsOn` and `openIncidentCount` |
-| `POST` | `/api/services` | `201`, `400`, `404`, `409` | Create service (DFS cycle check on `dependsOn`) |
-| `PATCH` | `/api/services/:id` | `200`, `400`, `404`, `409` | Update service, `dependsOn` (DFS cycle check), or `runbookSteps` |
-| `DELETE` | `/api/services/:id` | `200`, `400`, `404`, `409` | Delete service (`409` if referenced by incidents or other services) |
-| `GET` | `/api/services/:id/blast-radius` | `200`, `400`, `404` | Reverse-BFS downstream impact nodes (`hop`) and subgraph `edges` |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | `200` | Liveness, database state, and `demoSeedEnabled` |
+| `GET` | `/api/services` | `200` | Services (filterable by `environment`, `status`) with populated `dependsOn` and `openIncidentCount` |
+| `POST` | `/api/services` | `201`, `400`, `404`, `409` | Create service |
+| `PATCH` | `/api/services/:id` | `200`, `400`, `404`, `409` | Update fields, dependencies (DFS + post-write check), or runbook |
+| `DELETE` | `/api/services/:id` | `200`, `400`, `404`, `409` | `409` if referenced by incidents or other services |
+| `GET` | `/api/services/:id/blast-radius` | `200`, `400`, `404` | Impact nodes and subgraph edges |
 | `GET` | `/api/incidents` | `200`, `400` | Filter (`status`, `severity`, `serviceId`, `q`), sort (`newest`, `oldest`, `severity`), paginate (`page`, `limit`) |
-| `GET` | `/api/incidents/stats` | `200` | Aggregated counts by severity/status, active P1s, and `mttrMinutes` |
-| `POST` | `/api/incidents` | `201`, `400`, `404` | Create incident & auto-clone `service.runbookSteps` into `checklist` |
-| `GET` | `/api/incidents/:id` | `200`, `400`, `404` | Incident detail with populated service, checklist, timeline & `blastRadius` |
-| `PATCH` | `/api/incidents/:id` | `200`, `400`, `404` | Update fields / `rootCause` / `followUpActions`; manages `resolvedAt` |
-| `POST` | `/api/incidents/:id/updates` | `201`, `400`, `404` | Append timeline note + optional atomic status transition |
-| `PATCH` | `/api/incidents/:id/checklist/:stepId` | `200`, `400`, `404` | Toggle runbook step `done`, stamp/clear `completedAt`, log timeline entry |
-| `GET` | `/api/incidents/:id/postmortem` | `200`, `400`, `404` | Return generated `{ filename, markdown, generatedAt }` |
+| `GET` | `/api/incidents/stats` | `200` | Counts, active P1s, and `mttrMinutes` |
+| `POST` | `/api/incidents` | `201`, `400`, `404` | Create incident and snapshot runbook |
+| `GET` | `/api/incidents/:id` | `200`, `400`, `404` | Detail with service, checklist, timeline, and blast radius |
+| `PATCH` | `/api/incidents/:id` | `200`, `400`, `404` | Update fields / notes; manages `resolvedAt` |
+| `POST` | `/api/incidents/:id/updates` | `201`, `400`, `404` | Timeline note with optional atomic status change |
+| `PATCH` | `/api/incidents/:id/checklist/:stepId` | `200`, `400`, `404` | Toggle runbook step and audit timeline |
+| `GET` | `/api/incidents/:id/postmortem` | `200`, `400`, `404` | `{ filename, markdown, generatedAt }` |
 | `DELETE` | `/api/incidents/:id` | `200`, `400`, `404` | Delete incident |
-| `POST` | `/api/demo/seed` | `200` / `201` | Idempotently seed 5-service DAG, runbooks, and 4 sample incidents |
+| `POST` | `/api/demo/seed` | `200`, `201`, `403` | Idempotent seed of 5 services and 4 incidents (`403 DEMO_DISABLED` when disabled) |
 
-### 5.3 Example Payloads
+Route order: `GET /api/incidents/stats` is registered before `GET /api/incidents/:id` so `stats` is never parsed as an ObjectId.
 
-**`POST /api/services` — Request:**
-```json
-{
-  "name": "Orders API",
-  "environment": "prod",
-  "status": "operational",
-  "repoUrl": "https://github.com/example/orders-api",
-  "dependsOn": ["6766a1f9c2e4a12345678901"],
-  "runbookSteps": [
-    { "title": "Check pod health", "commandHint": "kubectl get pods -l app=orders -n prod" },
-    { "title": "Inspect recent errors", "commandHint": "kubectl logs -l app=orders --tail=100" }
-  ]
-}
-```
+### 6.3 Search and Pagination
 
-**`GET /api/services/:id/blast-radius` — Response:**
+- `q` searches incident `title` and `description` using a **case-insensitive escaped regex** (`escapeRegex` escapes all regex metacharacters: `[.*+?^${}()|[\]\\]`). Special inputs like `(`, `[`, `.*`, and `\` always return HTTP `200` safely with literal matching.
+- `limit` is validated by Zod as an integer in `[1, 100]` (default `10`). `limit=0` or `limit=101` returns `400 VALIDATION_ERROR`. `page` must be an integer `>= 1`.
+
+### 6.4 Example Responses
+
+`GET /api/services/:id/blast-radius`
+
 ```json
 {
   "success": true,
@@ -291,19 +201,20 @@ erDiagram
     "rootId": "6766a1f9c2e4a12345678901",
     "impactedCount": 2,
     "nodes": [
-      { "id": "6766a1f9c2e4a12345678901", "name": "Auth Service", "environment": "prod", "status": "outage", "hop": 0 },
-      { "id": "6766a1f9c2e4a12345678902", "name": "Orders API", "environment": "prod", "status": "degraded", "hop": 1 },
-      { "id": "6766a1f9c2e4a12345678903", "name": "Checkout Web", "environment": "prod", "status": "operational", "hop": 2 }
+      { "id": "...901", "name": "Auth Service", "environment": "prod", "status": "outage", "hop": 0 },
+      { "id": "...902", "name": "Orders API", "environment": "prod", "status": "degraded", "hop": 1 },
+      { "id": "...903", "name": "Checkout Web", "environment": "prod", "status": "operational", "hop": 2 }
     ],
     "edges": [
-      { "from": "6766a1f9c2e4a12345678901", "to": "6766a1f9c2e4a12345678902" },
-      { "from": "6766a1f9c2e4a12345678902", "to": "6766a1f9c2e4a12345678903" }
+      { "from": "...901", "to": "...902" },
+      { "from": "...902", "to": "...903" }
     ]
   }
 }
 ```
 
-**`GET /api/incidents/stats` — Response:**
+`GET /api/incidents/stats`
+
 ```json
 {
   "success": true,
@@ -318,137 +229,113 @@ erDiagram
 }
 ```
 
-**Error Code Catalog:**
-| HTTP | `error.code` | Cause |
-| :--- | :--- | :--- |
+### 6.5 Error Catalogue
+
+| HTTP | Code | Cause |
+| --- | --- | --- |
 | `400` | `INVALID_JSON` | Malformed JSON request body |
-| `400` | `VALIDATION_ERROR` | Zod schema or Mongoose validation failure (`details` lists per-field issues) |
-| `400` | `INVALID_ID` | Malformed MongoDB ObjectId (`CastError` or ObjectId regex failure) |
-| `400` | `CIRCULAR_DEPENDENCY` | Self-link or cycle detected by 3-color DFS |
-| `404` | `ROUTE_NOT_FOUND` | Unknown `/api/*` endpoint |
-| `404` | `NOT_FOUND` | Valid ObjectId does not match any document |
+| `400` | `VALIDATION_ERROR` | Zod or Mongoose validation failure; `details` lists fields |
+| `400` | `INVALID_ID` | Malformed ObjectId (`CastError`) |
+| `400` | `CIRCULAR_DEPENDENCY` | Self-link or cycle (includes `details[0].path`) |
+| `403` | `DEMO_DISABLED` | Seeder called while `ENABLE_DEMO_SEED` is disabled |
+| `404` | `ROUTE_NOT_FOUND` | Unknown `/api/*` route |
+| `404` | `NOT_FOUND` | Valid ID with no matching document |
 | `409` | `CONFLICT` | Duplicate `(name, environment)` or deleting a referenced service |
-| `500` | `INTERNAL_ERROR` | Unexpected server error (stack trace hidden when `NODE_ENV=production`) |
+| `500` | `INTERNAL_ERROR` | Unexpected error; stack hidden in production |
 
----
+## 7. Validation and Error Handling
 
-## 6. Validation & Central Error-Handling Architecture
+Four defense layers ensure bad input never corrupts data or crashes the UI:
 
-OpsPulse applies **four defense layers** so bad input never corrupts state or crashes the UI:
+1. **Client checks** give instant inline feedback.
+2. **Zod middleware** validates `params`, `query`, and `body` and strips unknown fields.
+3. **Mongoose constraints** enforce enums, lengths, URL format, unique indexes, and `runValidators: true` on updates.
+4. **Central error middleware** normalizes `ApiError`, `SyntaxError`, `ZodError`, `CastError`, `ValidationError`, duplicate key `11000`, and unexpected errors into the single JSON envelope.
 
-1. **Client Form Validation:** Instant inline messages before submitting (prevents unnecessary round trips).
-2. **Zod Boundary Middleware (`validate.middleware.js`):** Parses `params`, `query`, and `body`, strips unexpected properties (zero mass assignment), and forwards `ZodError` to the central handler.
-3. **Mongoose Schema Constraints:** Enforces enums, string lengths, URL validation, unique indexes, and `{ new: true, runValidators: true }` on all updates.
-4. **Central Error Middleware (`error.middleware.js`):** Converts every error type (`ApiError`, `SyntaxError`, `ZodError`, `CastError`, `ValidationError`, duplicate key `11000`, unexpected `Error`) into one predictable JSON envelope. Controllers stay concise using `asyncHandler()`.
+## 8. Frontend
 
----
+- **Zero-friction entry:** `/` (`DashboardPage`) displays KPIs, filters, and a **Load Demo Topology** action. The button is automatically hidden when `demoSeedEnabled` is `false` on `/api/health`, and `403 DEMO_DISABLED` is handled gracefully inline.
+- **API client:** passes `AbortError` through, parses JSON safely, and throws normalized `{ message, code, status, details }` errors.
+- **Race-condition prevention:** dashboard list fetches pass an `AbortController.signal` so rapid search/filter changes cancel stale requests.
+- **Preserve input on error:** modals never clear or close on failure; field errors render inline; `CIRCULAR_DEPENDENCY` displays the exact `cyclePath` (e.g., `Auth → Checkout → Orders → Auth`).
+- **Safe deletes:** destructive actions use an Escape-closable `ConfirmDialog`.
+- **Blast-radius & topology maps:** pure React + SVG (`BlastRadiusMap.jsx`), grouped left-to-right by hop/layer depth with smooth cubic Bézier arrows and `<marker>` arrowheads (zero third-party graph library).
+- **Safe Markdown preview:** `PostmortemModal.jsx` renders headings/lists using plain React elements alongside raw Markdown toggle, Copy, and `.md` download.
+- **Accessibility & theme:** persisted dark/light themes, `aria-label` on icon-only buttons, `role="alert"` on error banners, `role="dialog"` on modals, visible focus rings.
 
-## 7. Frontend Architecture & UX Reliability Patterns
+## 9. Security and Operations
 
-See [design.md](../design.md) for the complete Tailwind design system, wireframes, and component tree. Key engineering patterns:
+- `helmet` security headers, restricted CORS (`CLIENT_URL`), 100kb JSON body limit, unknown fields stripped by Zod, stack traces hidden in production.
+- No authentication. All routes, including deletes, are open in this single-workspace MVP. For any public demo, use a dedicated/throwaway database and leave `ENABLE_DEMO_SEED=false` in production.
+- `ENABLE_DEMO_SEED` defaults to `true` outside production and `false` in production. When disabled, `POST /api/demo/seed` returns `403 DEMO_DISABLED`.
+- Outside the test environment, the server exits cleanly with an actionable error message if `MONGO_URI` is missing.
+- Rate limiting is not included and is listed on the roadmap.
 
-- **Zero-Friction Entry:** Landing directly on `/` (`DashboardPage`) displays KPIs, filters, and a one-click **Load Demo Topology** action.
-- **Normalized API Wrapper (`client/src/api/client.js`):** Passes `AbortError` through cleanly, parses JSON safely, and throws normalized `{ message, code, status, details }` errors.
-- **Race-Condition Prevention:** `DashboardPage` passes an `AbortController.signal` on every list fetch so rapid typing or filter switching cancels stale responses.
-- **Preserve-Input-on-Error Modals:** Forms never clear fields or close when a request fails. Per-field `error.details` map directly beside inputs; `400 CIRCULAR_DEPENDENCY` and `409 CONFLICT` show clear inline alerts.
-- **State Sync & Safe Deletes:** Modals resync state via `useEffect([isOpen, initialData])`. All delete actions require an Escape-closable `ConfirmDialog`.
-- **Layered SVG Topology Graph (`BlastRadiusMap.jsx`):** Renders pure React + SVG nodes grouped left-to-right by hop/layer depth with smooth cubic Bézier arrows and `<marker>` arrowheads — zero heavy third-party graph library required.
-- **Accessibility & Theme:** Dark-first slate palette (`slate-950` / `slate-900`) with persisted Dark/Light toggle, `aria-label` on all icon-only buttons, `role="alert"` on error banners, `role="dialog"` on modals, and keyboard focus rings.
+## 10. Testing
 
----
+Run `npm test`. It uses Vitest, Supertest, and `mongodb-memory-server` (zero Atlas dependency).
 
-## 8. Testing & Quality Assurance Guide
+| Test File | Covers |
+| --- | --- |
+| `health.test.js` (4 tests) | Health envelope, `demoSeedEnabled` gating in dev/prod/disabled, unknown route 404 JSON, malformed JSON 400 JSON |
+| `services.test.js` (11 tests) | CRUD, query enum validation, duplicate 409, invalid `repoUrl` 400, self-loop / 2-node / 3-node cycles with `cyclePath`, diamond DAG & deep chain, post-write cycle re-check rollback, blast radius (single/diamond/disconnected), delete block 409, unknown/invalid ObjectId |
+| `incidents.test.js` (8 tests) | Runbook snapshot isolation, checklist toggle & timeline audit, `resolvedAt` set & clear, atomic timeline updates, MTTR accuracy & `null` empty state, `/stats` route order, postmortem Markdown, limit cap (`1`, `100`, `101`, `0`, `page=-1`), escaped regex search (`(`, `[`, `.*`, `\`), incident delete block 409, seeder idempotency & `403 DEMO_DISABLED` |
 
-### 8.1 Automated Backend Integration Suite
-Run `npm test` (uses **Vitest + Supertest + `mongodb-memory-server`** — zero Atlas credentials required):
+## 11. Setup and Run
 
-| Test File | What It Validates |
-| :--- | :--- |
-| `server/tests/health.test.js` | `/api/health` 200 envelope, unknown route 404 JSON, malformed JSON 400 JSON |
-| `server/tests/services.test.js` | Service CRUD, duplicate `(name, environment)` 409, invalid `repoUrl` 400, self-loop & 2/3-node DFS cycles (`CIRCULAR_DEPENDENCY`), diamond DAG reverse-BFS hop depths, 409 delete block, non-existent ObjectId 404 |
-| `server/tests/incidents.test.js` | Runbook snapshot isolation (editing service doesn't mutate existing incident), checklist toggle + timeline audit, `resolvedAt` set/clear lifecycle, `/stats` MTTR accuracy & `null` empty-state handling, `/stats` route order not shadowed by `/:id`, `/postmortem` Markdown headings & blast radius, filters/search/pagination `meta`, 409 service delete block with linked incident, idempotent `POST /api/demo/seed` |
+### 11.1 Environment Variables (`.env`, copy from `.env.example`)
 
-### 8.2 Manual End-to-End QA Checklist
-- [ ] Click **Load Demo Topology** on an empty database → 5 services, 4 incidents, and MTTR populate immediately; clicking again does not duplicate records.
-- [ ] Attempt to link `Users DB → Checkout Web` (creating a cycle) → backend rejects with `400 CIRCULAR_DEPENDENCY`, modal stays open with clear inline alert.
-- [ ] Edit a service's runbook steps → confirm existing incidents keep their original cloned checklist, while a *new* incident receives the updated steps.
-- [ ] Open a `P1` incident → toggle checklist steps (progress bar & timeline update), change status to `resolved` (sets `resolvedAt`, updates Dashboard MTTR), reopen (clears `resolvedAt`).
-- [ ] Click **Export Postmortem (.md)** → preview renders, Copy works, Download saves `.md` file.
-- [ ] Stop the backend server in DevTools/terminal → verify Dashboard displays a retryable error banner without crashing; restart backend → clicking Retry recovers cleanly.
-- [ ] Check responsive layouts at `375px` (mobile), `768px` (tablet), and `1440px` (desktop) in both Dark and Light modes.
+| Variable | Example | Purpose |
+| --- | --- | --- |
+| `PORT` | `5000` | API port |
+| `NODE_ENV` | `development` | Runtime mode |
+| `MONGO_URI` | `mongodb+srv://<user>:<pass>@<cluster>.mongodb.net/opspulse` | Database connection |
+| `CLIENT_URL` | `http://localhost:5173` | Allowed CORS origin |
+| `ENABLE_DEMO_SEED` | `true` | Enables/disables `POST /api/demo/seed` |
 
----
+### 11.2 Commands
 
-## 9. Local Setup, Environment & Production Build Guide
+| Command | Action |
+| --- | --- |
+| `npm run install:all` | Install root, server, and client dependencies |
+| `npm run dev` | Start API (`:5000`) and UI (`:5173`) concurrently |
+| `npm test` | Run integration tests with in-memory MongoDB (23 tests) |
+| `node server/scripts/explain.js` | Verify `IXSCAN` query plans for both key indexes |
+| `npm run build` | Build React app to `client/dist/` |
+| `npm start` | Serve built UI and API from one Node process |
 
-### 9.1 Environment Variables (`opspulse/.env`)
-```env
-PORT=5000
-NODE_ENV=development
-MONGO_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/opspulse?retryWrites=true&w=majority
-CLIENT_URL=http://localhost:5173
-```
+## 12. Design Decisions and Trade-offs
 
-### 9.2 Commands (Cross-Platform via `cross-env` & `concurrently`)
-```powershell
-# Install root, server, and client dependencies
-npm run install:all
+| Decision | Reason | Trade-off |
+| --- | --- | --- |
+| Two collections only | Keeps the model compact and queries fast | Postmortem and timeline data live inside incidents |
+| Embed checklist and timeline | Single-query incident detail; immutable snapshots | Very long timelines would grow the document |
+| Target-only 3-color DFS | Gray state detects back-edges and yields `cyclePath` efficiently | Recursive; extreme depths would need iteration |
+| Reverse BFS | First visit gives shortest hop; diamonds counted once | Reports minimum hop only |
+| Zod and Mongoose together | Zod strips unknown fields early; Mongoose guards every write | Two schemas to keep aligned |
+| Aggregation for MTTR | Work stays in MongoDB | Measures from `createdAt`, not detection time |
+| No authentication | Focuses 72-hour MVP on graph logic, snapshots, tests & UX; instant demo | Open routes; see Limitations |
 
-# Start Express API (:5000) + Vite React UI (:5173) concurrently
-npm run dev
-
-# Run automated integration tests (in-memory MongoDB)
-npm test
-
-# Build React frontend to client/dist/
-npm run build
-
-# Serve built frontend + API from one Node process (production mode)
-npm start
-```
-
----
-
-## 10. Scope Decisions, Known Limitations & Future Roadmap
-
-### Scope Decision: Why Authentication Was Skipped
-Multi-user authentication/JWT was **intentionally omitted** for the 72-hour assessment window for two reasons:
-1. **Focus on engineering depth:** Time went into DAG cycle detection (DFS), reverse-BFS blast-radius propagation, immutable runbook cloning, Markdown postmortem export, MTTR aggregation, automated integration testing, and resilient React UX.
-2. **Zero-friction reviewer demo:** Reviewers can launch the app, click **Load Demo Topology**, and immediately explore every feature with zero signup steps.
-
-**Clean Extension Path for Auth & RBAC:**
-Adding multi-user auth later requires only 3 localized changes:
-1. Add `User` model + `/api/auth/*` + `protect` JWT middleware.
-2. Add an `owner: ObjectId` field to `Service` and `Incident` and scope queries by `owner: req.user.id`.
-3. Add `AuthContext` + `LoginPage`/`RegisterPage` + `Authorization: Bearer <token>` header back into `client/src/api/client.js`.
+## 13. Limitations and Roadmap
 
 ### Known Limitations
-1. No multi-user authentication, team invitations, or RBAC roles.
-2. No real-time WebSocket / SSE push updates (refreshes on user actions or manual refresh).
-3. No automated email, Slack, or PagerDuty alerting webhooks for `P1` incidents.
-4. No object-storage file attachments (screenshots/log bundles) on timeline entries.
 
-### Future Roadmap
-- JWT + workspace RBAC (Admin / Responder / Viewer roles)
-- Real-time incident updates via Socket.IO or Server-Sent Events
-- Alerting webhooks (Slack/Discord/Email) on `P1` creation
-- GitHub Actions CI running lint, Vitest integration tests, and Vite build on every PR
+1. No authentication, teams, or RBAC roles; timeline author and assignee are free text.
+2. Pre-write cycle check is not transactionally isolated under concurrent writes (post-write rollback narrows the window).
+3. MTTR is measured from `createdAt`, not a separate `detectedAt` field.
+4. No real-time WebSocket/SSE push, alert webhooks, rate limiting, or file attachments.
+5. Deletes are open in this single-workspace MVP (demo seeding is gated via `ENABLE_DEMO_SEED`).
 
----
+### Path to Authentication
 
-## 11. Interview Readiness Q&A
+1. Add a `User` model, `/api/auth/*` routes, and a JWT `protect` middleware.
+2. Add an `owner` field to `Service` and `Incident` and scope queries by it.
+3. Add an auth context, login/register pages, and an `Authorization` header in `client/src/api/client.js`.
 
-*(Aligned with Section 9 of the Frigga Cloud Labs assessment PDF.)*
+### Roadmap
 
-1. **Why did you choose OpsPulse, and how does the data model reflect it?**  
-   Small teams lose time tracking cascading outages and runbooks across chat threads. `Service` references upstream `Service` docs (`dependsOn`) to form a DAG for blast-radius analysis; `Incident` references its primary `Service` and *embeds* both a snapshotted `checklist[]` (for historical immutability) and `timeline[]` (for single-query detail reads).
-2. **How does a request flow from React through Express to MongoDB and back?**  
-   React action → `apiRequest()` (with optional `AbortSignal`) → Vite proxy → Express (`helmet`, `cors`, `json`) → Zod `validate()` middleware → Controller (+ `topology.service.js` if graph-related) → Mongoose (`runValidators: true`) → MongoDB → uniform `{ success, data, meta }` JSON → React updates state and clears loading state.
-3. **Where do validation and error handling live?**  
-   Four layers: client inline checks for UX → Zod route-boundary validation (strips unknown fields, returns `400 VALIDATION_ERROR`) → Mongoose schema constraints + unique indexes → single central `error.middleware.js` normalizing `ApiError`, `CastError`, `ValidationError`, duplicate key `11000`, malformed JSON, and `500` errors.
-4. **Why is there no authentication in this version?**  
-   Intentionally scoped out for the 72-hour MVP to prioritize graph algorithms, runbook snapshotting, postmortems, tests, and a frictionless demo — documented cleanly under Known Limitations with a 3-step extension path for JWT + workspace `owner` scoping.
-5. **What did Code0 produce, what did you change, and how did you verify it?**  
-   *(Fill in your 1–2 concrete stories from your logged Code0 tasks in `README.md` — e.g., verifying DFS cycle detection on 3-node loops, checking diamond DAG hop depth in reverse-BFS, confirming `/stats` route order before `/:id`, or verifying `resolvedAt` clears on reopen via Vitest.)*
-6. **What would you improve with more time?**  
-   Multi-user JWT auth + team workspaces/RBAC, WebSocket live updates, `P1` webhook paging, attachment uploads, and a GitHub Actions CI pipeline.
+- JWT authentication with Admin, Responder, and Viewer roles
+- Socket.IO or Server-Sent Events for live updates
+- Slack, Discord, or email webhooks on P1 creation
+- `detectedAt` field for more accurate MTTR
+- Rate limiting and GitHub Actions CI (lint, tests, build)
