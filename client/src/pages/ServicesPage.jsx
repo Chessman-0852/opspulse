@@ -20,6 +20,7 @@ import {
 import { seedDemoTopology } from "../api/demo.api.js";
 import { useToast } from "../context/ToastContext.jsx";
 import { ENV_STYLES } from "../utils/badges.js";
+import BlastRadiusMap from "../components/BlastRadiusMap.jsx";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import EmptyState from "../components/EmptyState.jsx";
 import ErrorBanner from "../components/ErrorBanner.jsx";
@@ -220,7 +221,35 @@ export default function ServicesPage() {
           }
         />
       ) : (
-        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+        <div className="space-y-6">
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <GitFork className="h-4 w-4 text-cyan-500 dark:text-cyan-400" />
+                <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Dependency Topology Overview
+                </h2>
+              </div>
+              <span className="font-mono text-xs text-slate-400">
+                {services.length} service{services.length === 1 ? "" : "s"}
+              </span>
+            </div>
+            <BlastRadiusMap
+              mode="topology"
+              services={services}
+              onSelectNode={(node) => {
+                const target = services.find(
+                  (s) => String(s._id) === String(node.id)
+                );
+                if (target) {
+                  setEditingService(target);
+                  setModalOpen(true);
+                }
+              }}
+            />
+          </section>
+
+          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {services.map((svc) => (
             <article
               key={svc._id}
@@ -330,6 +359,7 @@ export default function ServicesPage() {
               </div>
             </article>
           ))}
+          </div>
         </div>
       )}
 
