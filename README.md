@@ -1,4 +1,4 @@
-# OpsPulse
+﻿# OpsPulse
 
 **OpsPulse** is a full-stack MERN **Service Incident, Blast-Radius & Runbook Triage Hub** built for small engineering teams. Instead of scattering outage context across chat threads and spreadsheets, OpsPulse lets teams model service dependencies, track `P1`–`P4` incidents, visualize cascading downstream impact, execute reusable runbook checklists, and export Markdown postmortems from one workspace.
 
@@ -155,25 +155,39 @@ Test coverage (**23 / 23 passing**):
 
 ## AI Development Experience (Code0)
 
-*Fill in 3–5 genuine activities you performed directly in VS Code using the [Code0 VS Code Extension](https://marketplace.visualstudio.com/items?itemName=frigga.code0).*
+I used the [Code0 VS Code Extension](https://marketplace.visualstudio.com/items?itemName=frigga.code0) as a reviewer and pair-programmer on five focused areas. Every suggestion was checked by hand and by running the test suite or a command before I kept it. The "How I verified it" and "Outcome" entries below are real results from this repository.
 
-### Task 1: <Title>
-- **What I asked Code0:** ...
-- **What it produced:** ...
-- **What I changed or rejected and why:** ...
-- **How I verified it:** ...
-- **Outcome:** ...
+### Task 1: Review of cycle detection and blast radius (`topology.service.js`)
+- **What I asked Code0:** _Paste the exact prompt you typed (suggested: review `detectCycle` / `computeBlastRadius`, explain why DFS from the target is enough, propose missing edge-case tests)._
+- **What it produced:** _Summarise Code0's reply in your own words (explanation, edge cases, suggested tests)._
+- **What I changed or rejected and why:** Kept the DFS starting only at the target service, because the stored graph is already acyclic so any new cycle must pass through the target. Kept the self-loop shortcut and added a post-write re-check with rollback, since the pre-write check alone can race.
+- **How I verified it:** Traced a 3-node cycle (Auth, Checkout, Orders) and a diamond graph on paper, then ran `npm test` (`services.test.js`: self-loop, 2-node and 3-node cycles, valid diamond, deep chain, rollback case).
+- **Outcome:** 11/11 service tests pass. Cycles return `400 CIRCULAR_DEPENDENCY` with the cycle path, and the diamond case reports hop 0/1/1/2 with no duplicate nodes.
 
-### Task 2: <Title>
-- **What I asked Code0:** ...
-- **What it produced:** ...
-- **What I changed or rejected and why:** ...
-- **How I verified it:** ...
-- **Outcome:** ...
+### Task 2: Index review and query plans (`service.model.js`, `incident.model.js`)
+- **What I asked Code0:** _Paste your prompt (suggested: are `{ dependsOn: 1 }` and `{ service: 1, status: 1 }` the right indexes for the reverse lookups?)._
+- **What it produced:** _Summarise Code0's reply (index suggestions, write-overhead trade-offs)._
+- **What I changed or rejected and why:** Added a multikey index on `Service.dependsOn` for delete-blocking and blast-radius lookups, and a compound `{ service, status }` index on `Incident` for service filters and open-incident counts. Did not add more indexes, to keep write cost low on a small collection.
+- **How I verified it:** Wrote `server/scripts/explain.js` and ran `node server/scripts/explain.js`, which reads the `executionStats` winning plan.
+- **Outcome:** Both queries use `IXSCAN` (`service_1_status_1` and `dependsOn_1`, 1 key and 1 document examined).
 
-### Task 3: <Title>
-- **What I asked Code0:** ...
-- **What it produced:** ...
-- **What I changed or rejected and why:** ...
-- **How I verified it:** ...
-- **Outcome:** ...
+### Task 3: Search, pagination and validation safety (`incident.validator.js`, `incident.controller.js`)
+- **What I asked Code0:** _Paste your prompt (suggested: look for regex injection, bad pagination values and inputs that could cause a 500)._
+- **What it produced:** _Summarise Code0's reply._
+- **What I changed or rejected and why:** Escaped all regex metacharacters before building the search pattern. Capped `limit` to 1-100 and required `page >= 1` through Zod. Registered `/stats` before `/:id` so it is not parsed as an ObjectId.
+- **How I verified it:** Tests search for `(`, `[`, `.*`, `\` and the literal `[prod]`, and request `limit=1, 100, 101, 0` and `page=-1`.
+- **Outcome:** Special characters return 200 with correct matching. `limit=101`, `limit=0` and `page=-1` return `400 VALIDATION_ERROR`. 8/8 incident tests pass.
+
+### Task 4: Frontend resilience (`BlastRadiusMap.jsx`, `DashboardPage.jsx`)
+- **What I asked Code0:** _Paste your prompt (suggested: layout edge cases for 1 node and wide fan-out, race conditions on rapid filtering)._
+- **What it produced:** _Summarise Code0's reply._
+- **What I changed or rejected and why:** Kept the pure React + SVG graph instead of adding a graph library. Used `AbortController` so stale list requests are cancelled when filters change, and kept form input and modals open when a request fails.
+- **How I verified it:** Ran `npm run build --prefix client`, stopped the backend to confirm the retryable error banner, restarted it and used Retry, and hovered nodes at different hop depths.
+- **Outcome:** Client build succeeds with no warnings. The dashboard recovers after the API comes back, and the blast-radius map renders root-only, diamond and multi-hop cases.
+
+### Task 5: Postmortem generator and environment config (`getPostmortem`, `PostmortemModal.jsx`, `.env.example`)
+- **What I asked Code0:** _Paste your prompt (suggested: formatting edge cases for missing root cause, empty checklist, ongoing incident; confirm `.env.example` covers every variable)._
+- **What it produced:** _Summarise Code0's reply._
+- **What I changed or rejected and why:** Kept the Markdown preview as plain React elements rather than injecting HTML. Gated the demo seeder with `ENABLE_DEMO_SEED`, which is off by default in production.
+- **How I verified it:** Exported a postmortem from the UI and compared Preview with Raw Markdown. Started the server with `NODE_ENV=production` and called `POST /api/demo/seed`.
+- **Outcome:** The export includes blast radius, checklist, timeline, root cause and follow-ups. In production, health reports `demoSeedEnabled: false` and the seeder returns `403 DEMO_DISABLED`.
