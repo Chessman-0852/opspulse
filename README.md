@@ -1,4 +1,4 @@
-﻿# OpsPulse
+# OpsPulse
 
 **OpsPulse** is a full-stack MERN **Service Incident, Blast-Radius & Runbook Triage Hub** built for small engineering teams. Instead of scattering outage context across chat threads and spreadsheets, OpsPulse lets teams model service dependencies, track `P1`–`P4` incidents, visualize cascading downstream impact, execute reusable runbook checklists, and export Markdown postmortems from one workspace.
 
@@ -124,8 +124,20 @@ All responses follow a uniform JSON envelope: `{ "success": true, "data": ..., "
 
 ## Screenshots / Demo
 
-- **Demo Video:** _TODO — Add your new 2–3 minute OpsPulse demo video link here._
-- **Screenshots:** _TODO — Save `dashboard.png`, `services-topology.png`, `incident-detail.png`, and `postmortem-modal.png` to `docs/screenshots/` and embed them here._
+- **Demo Video:** [Watch OpsPulse Demo Video](https://drive.google.com/file/d/1_QFwpymfAhelfCabzsCOszISFHZod5gg/view?usp=sharing)
+- **Screenshots:**
+
+### Dashboard
+![OpsPulse Dashboard](docs/screenshots/dashboard.png)
+
+### Services & Dependency Topology
+![Services & Dependency Topology](docs/screenshots/services-topology.png)
+
+### Incident Detail & Runbook Checklist
+![Incident Detail](docs/screenshots/incident-detail.png)
+
+### Postmortem Export Modal
+![Postmortem Export Modal](docs/screenshots/postmortem-modal.png)
 
 ## Testing
 
